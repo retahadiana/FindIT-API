@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"time"
@@ -231,8 +232,10 @@ func (s *ReputationService) AddReward(c *fiber.Ctx) error {
 		CreatedAt: time.Now().UTC(),
 	})
 	if err != nil {
-		// Kompensasi rollback PostgreSQL jika MongoDB gagal/duplikat
-		_, _ = s.users.UpdateTrustScore(ctx, nil, targetUserID, -req.Points)
+		// Gunakan context baru agar kompensasi rollback tetap berjalan meski request ctx sudah timeout.
+		rollbackCtx, cancelRollback := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancelRollback()
+		_, _ = s.users.UpdateTrustScore(rollbackCtx, nil, targetUserID, -req.Points)
 		if errors.Is(err, repository.ErrDuplicate) {
 			return helper.Conflict("reward reputasi untuk klaim ini sudah diberikan")
 		}
@@ -240,7 +243,9 @@ func (s *ReputationService) AddReward(c *fiber.Ctx) error {
 	}
 
 	if s.outbox != nil {
-		_, _ = s.outbox.Insert(ctx, nil, model.EventReputationRewarded, model.ReputationRewardedEvent{
+		outboxCtx, cancelOutbox := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancelOutbox()
+		_, _ = s.outbox.Insert(outboxCtx, nil, model.EventReputationRewarded, model.ReputationRewardedEvent{
 			UserID: targetUserID, ClaimID: req.ClaimID, ItemID: req.ItemID, Points: req.Points, Reason: req.Reason,
 		})
 	}
